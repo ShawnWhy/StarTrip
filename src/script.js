@@ -41,6 +41,8 @@ const GLOBE_ROTATION_SPEED = 0.2;
 const SCROLL_ROTATION_STOP_DELAY_MS = 500;
 const TREE_MIN_DISTANCE = 1;
 const ROAD_X_CLEARANCE = 1;
+const TREE_TARGET_SCALE = 0.3;
+const TREE_INITIAL_SCALE = 0.0001;
 let isScrollRotating = false;
 let scrollRotationDirection = 1;
 let scrollRotationStopTimeoutId;
@@ -89,10 +91,7 @@ const collectRoadVertexXCoordinates = () => {
   globe.updateMatrixWorld(true);
   const roadGroup = globe.getObjectByName("road");
   const roadMesh = roadGroup?.getObjectByName("Sphere002");
-  console.log(roadGroup);
-  console.log(roadMesh);
   if (!roadMesh || !roadMesh.isMesh) {
-    console.log(`Skipping non-road mesh: "${roadMesh?.name}"`);
     return;
   }
 
@@ -134,14 +133,31 @@ const removeTreesOutOfView = () => {
 
   for (let index = treeCoordinates.length - 1; index >= 0; index--) {
     const treeData = treeCoordinates[index];
-    treeData.tree.getWorldPosition(treeWorldPosition);
+    if (treeData.isRemoving) {
+      continue;
+    }
+
+    treeData.treeRoot.getWorldPosition(treeWorldPosition);
 
     treeOutwardNormal.copy(treeWorldPosition).sub(globeWorldPosition).normalize();
     treeToCamera.copy(cameraWorldPosition).sub(treeWorldPosition).normalize();
 
     if (treeOutwardNormal.dot(treeToCamera) <= 0) {
-      treeData.tree.removeFromParent();
-      treeCoordinates.splice(index, 1);
+      treeData.isRemoving = true;
+      gsap.to(treeData.treeRoot.scale, {
+        duration: 0.75,
+        x: TREE_INITIAL_SCALE,
+        y: TREE_INITIAL_SCALE,
+        z: TREE_INITIAL_SCALE,
+        ease: "power2.in",
+        onComplete: () => {
+          treeData.treeRoot.removeFromParent();
+          const treeDataIndex = treeCoordinates.indexOf(treeData);
+          if (treeDataIndex !== -1) {
+            treeCoordinates.splice(treeDataIndex, 1);
+          }
+        },
+      });
     }
   }
 };
@@ -216,27 +232,34 @@ const spawnTreeOnGlobeVertex = () => {
     return;
   }
 
+  const treeRoot = new THREE.Group();
   const tree = treeTemplate.clone(true);
+  const treeBounds = new THREE.Box3().setFromObject(tree);
+  const treeBottomOffset = treeBounds.min.y;
   const localTreeNormal = worldNormal
     .clone()
     .transformDirection(new THREE.Matrix4().copy(globe.matrixWorld).invert())
     .normalize();
 
-  tree.position.copy(localTreePosition);
-  tree.quaternion.copy(new THREE.Quaternion().setFromUnitVectors(upAxis, localTreeNormal));
-  tree.scale.setScalar(0.0001);
-  
-  globe.add(tree);
+  treeRoot.position.copy(localTreePosition);
+  treeRoot.quaternion.copy(new THREE.Quaternion().setFromUnitVectors(upAxis, localTreeNormal));
+  treeRoot.scale.setScalar(TREE_INITIAL_SCALE);
+  tree.position.y -= treeBottomOffset;
+  treeRoot.add(tree);
+
+  globe.add(treeRoot);
   treeCoordinates.push({
+    treeRoot,
     tree,
     localPosition: localTreePosition.clone(),
+    isRemoving: false,
   });
 
-  gsap.to(tree.scale, {
+  gsap.to(treeRoot.scale, {
     duration: 0.7,
-    x: .3,
-    y: .3,
-    z: .3,
+    x: TREE_TARGET_SCALE,
+    y: TREE_TARGET_SCALE,
+    z: TREE_TARGET_SCALE,
     ease: "back.out(2.5)",
   });
 
