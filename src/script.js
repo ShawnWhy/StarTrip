@@ -30,7 +30,6 @@ scene.add(light);
 // const material = new THREE.MeshStandardMaterial({ color: "blue" });
 // const mesh = new THREE.Mesh(geometry, material);
 // scene.add(mesh);
-// console.log("Mesh added");
 
 const globeLoader = new GLTFLoader();
 const treeLoader = new GLTFLoader();
@@ -39,6 +38,21 @@ let treeTemplate;
 let hasSpawnedTree = false;
 const MAX_VERTEX_PICK_ATTEMPTS = 80;
 const GLOBE_ROTATION_SPEED = 0.2;
+const SCROLL_ROTATION_STOP_DELAY_MS = 500;
+const TREE_MIN_DISTANCE = 1;
+const ROAD_X_CLEARANCE = 1;
+let isScrollRotating = false;
+let scrollRotationDirection = 1;
+let scrollRotationStopTimeoutId;
+const treeCoordinates = [];
+const roadVertexXCoordinates = [];
+const cameraWorldPosition = new THREE.Vector3();
+const globeWorldPosition = new THREE.Vector3();
+const treeWorldPosition = new THREE.Vector3();
+const treeOutwardNormal = new THREE.Vector3();
+const treeToCamera = new THREE.Vector3();
+const projectedPoint = new THREE.Vector3();
+const roadWorldVertex = new THREE.Vector3();
 
 const upAxis = new THREE.Vector3(0, 1, 0);
 
@@ -53,11 +67,87 @@ const getFirstMeshWithGeometry = (root) => {
   return meshWithGeometry;
 };
 
+const isTooCloseToExistingTree = (candidateLocalPosition) => {
+  return treeCoordinates.some(({ localPosition }) => {
+    return localPosition.distanceTo(candidateLocalPosition) < TREE_MIN_DISTANCE;
+  });
+};
+
+const isTooCloseToRoadOnXAxis = (candidateLocalPosition) => {
+  return roadVertexXCoordinates.some((roadVertexX) => {
+    return Math.abs(candidateLocalPosition.x - roadVertexX) < ROAD_X_CLEARANCE;
+  });
+};
+
+const collectRoadVertexXCoordinates = () => {
+  roadVertexXCoordinates.length = 0;
+
+  if (!globe) {
+    return;
+  }
+
+  globe.updateMatrixWorld(true);
+  const roadGroup = globe.getObjectByName("road");
+  const roadMesh = roadGroup?.getObjectByName("Sphere002");
+  console.log(roadGroup);
+  console.log(roadMesh);
+  if (!roadMesh || !roadMesh.isMesh) {
+    console.log(`Skipping non-road mesh: "${roadMesh?.name}"`);
+    return;
+  }
+
+  const positionAttribute = roadMesh.geometry?.attributes?.position;
+  if (!positionAttribute) {
+    return;
+  }
+
+  for (let vertexIndex = 0; vertexIndex < positionAttribute.count; vertexIndex++) {
+    roadWorldVertex.fromBufferAttribute(positionAttribute, vertexIndex).applyMatrix4(roadMesh.matrixWorld);
+    const roadVertexInGlobeSpace = globe.worldToLocal(roadWorldVertex.clone());
+    roadVertexXCoordinates.push(roadVertexInGlobeSpace.x);
+  }
+};
+
+const isWorldPointVisibleToCamera = (worldPoint, worldNormal) => {
+  treeToCamera.copy(cameraWorldPosition).sub(worldPoint).normalize();
+  if (worldNormal.dot(treeToCamera) <= 0) {
+    return false;
+  }
+
+  projectedPoint.copy(worldPoint).project(camera);
+  return (
+    projectedPoint.z >= -1 &&
+    projectedPoint.z <= 1 &&
+    Math.abs(projectedPoint.x) <= 1 &&
+    Math.abs(projectedPoint.y) <= 1
+  );
+};
+
+const removeTreesOutOfView = () => {
+  if (!globe || treeCoordinates.length === 0) {
+    return;
+  }
+
+  globe.updateMatrixWorld(true);
+  camera.getWorldPosition(cameraWorldPosition);
+  globe.getWorldPosition(globeWorldPosition);
+
+  for (let index = treeCoordinates.length - 1; index >= 0; index--) {
+    const treeData = treeCoordinates[index];
+    treeData.tree.getWorldPosition(treeWorldPosition);
+
+    treeOutwardNormal.copy(treeWorldPosition).sub(globeWorldPosition).normalize();
+    treeToCamera.copy(cameraWorldPosition).sub(treeWorldPosition).normalize();
+
+    if (treeOutwardNormal.dot(treeToCamera) <= 0) {
+      treeData.tree.removeFromParent();
+      treeCoordinates.splice(index, 1);
+    }
+  }
+};
+
 const spawnTreeOnGlobeVertex = () => {
   if (hasSpawnedTree || !globe || !treeTemplate) {
-    console.log("Cannot spawn tree: globe or tree template not ready.");
-    console.log("Globe:", globe);
-    console.log("Tree template:", treeTemplate);
     return;
   }
 
@@ -73,48 +163,74 @@ const spawnTreeOnGlobeVertex = () => {
   }
 
   globe.updateMatrixWorld(true);
-  const cameraWorldPosition = camera.getWorldPosition(new THREE.Vector3());
+  camera.updateMatrixWorld(true);
+  camera.getWorldPosition(cameraWorldPosition);
+  const visibleVertexCandidates = [];
   let worldVertex;
   let worldNormal;
+  let localTreePosition;
 
-  for (let attempt = 0; attempt < MAX_VERTEX_PICK_ATTEMPTS; attempt++) {
-    const randomVertexIndex = Math.floor(Math.random() * positionAttribute.count);
-    const localVertex = new THREE.Vector3().fromBufferAttribute(positionAttribute, randomVertexIndex);
+  for (let vertexIndex = 0; vertexIndex < positionAttribute.count; vertexIndex++) {
+    const localVertex = new THREE.Vector3().fromBufferAttribute(positionAttribute, vertexIndex);
     const localNormal = normalAttribute
-      ? new THREE.Vector3().fromBufferAttribute(normalAttribute, randomVertexIndex).normalize()
+      ? new THREE.Vector3().fromBufferAttribute(normalAttribute, vertexIndex).normalize()
       : localVertex.clone().normalize();
 
     const candidateWorldVertex = localVertex.applyMatrix4(globeMesh.matrixWorld);
     const candidateWorldNormal = localNormal.transformDirection(globeMesh.matrixWorld).normalize();
-    const toCamera = cameraWorldPosition.clone().sub(candidateWorldVertex).normalize();
 
-    worldVertex = candidateWorldVertex;
-    worldNormal = candidateWorldNormal;
-
-    if (candidateWorldNormal.dot(toCamera) > 0) {
-      break;
+    if (isWorldPointVisibleToCamera(candidateWorldVertex, candidateWorldNormal)) {
+      visibleVertexCandidates.push({
+        worldVertex: candidateWorldVertex,
+        worldNormal: candidateWorldNormal,
+      });
     }
   }
 
-  if (!worldVertex || !worldNormal) {
+  if (visibleVertexCandidates.length === 0) {
+    return;
+  }
+
+  const maxPickAttempts = Math.min(MAX_VERTEX_PICK_ATTEMPTS, visibleVertexCandidates.length);
+  for (let attempt = 0; attempt < maxPickAttempts; attempt++) {
+    const randomVisibleIndex = Math.floor(Math.random() * visibleVertexCandidates.length);
+    const candidate = visibleVertexCandidates.splice(randomVisibleIndex, 1)[0];
+    const candidateLocalTreePosition = globe.worldToLocal(
+      candidate.worldVertex.clone().addScaledVector(candidate.worldNormal, 0.03)
+    );
+
+    if (isTooCloseToExistingTree(candidateLocalTreePosition)) {
+      continue;
+    }
+    if (isTooCloseToRoadOnXAxis(candidateLocalTreePosition)) {
+      continue;
+    }
+
+    worldVertex = candidate.worldVertex;
+    worldNormal = candidate.worldNormal;
+    localTreePosition = candidateLocalTreePosition;
+    break;
+  }
+
+  if (!worldVertex || !worldNormal || !localTreePosition) {
     return;
   }
 
   const tree = treeTemplate.clone(true);
-  const localTreePosition = globeGroup.worldToLocal(
-    worldVertex.clone().addScaledVector(worldNormal, 0.03)
-  );
   const localTreeNormal = worldNormal
     .clone()
-    .transformDirection(new THREE.Matrix4().copy(globeGroup.matrixWorld).invert())
+    .transformDirection(new THREE.Matrix4().copy(globe.matrixWorld).invert())
     .normalize();
 
   tree.position.copy(localTreePosition);
   tree.quaternion.copy(new THREE.Quaternion().setFromUnitVectors(upAxis, localTreeNormal));
   tree.scale.setScalar(0.0001);
   
-  // add it to the same group as the globe
-  globeGroup.add(tree);
+  globe.add(tree);
+  treeCoordinates.push({
+    tree,
+    localPosition: localTreePosition.clone(),
+  });
 
   gsap.to(tree.scale, {
     duration: 0.7,
@@ -124,6 +240,23 @@ const spawnTreeOnGlobeVertex = () => {
     ease: "back.out(2.5)",
   });
 
+  //traverse throught the tree and find a object called snow
+  tree.traverse((child) => {
+    //starts with snow
+    if (child.name && child.name.startsWith("snow") ) {
+      // Do something with the snow object, animate the snow upwards and drop int into its original position
+      gsap.to(child.position, {
+        duration: 0.5,
+        y: child.position.y + 0.15,
+        yoyo: true,
+        repeat: 1,
+        ease: "power1.inOut",
+      });
+      
+      
+    }
+  });
+
   hasSpawnedTree = true;
   setTimeout(() => {
     hasSpawnedTree = false;
@@ -131,30 +264,33 @@ const spawnTreeOnGlobeVertex = () => {
 };
 
 globeLoader.load("./models/globe.glb", (gltf) => {
-  console.log("Globe loading...");
   globe = gltf.scene;
   globeGroup.add(globe);
-  console.log("Globe loaded");
-  console.log(globe);
-  console.log(globe.position)
   //get the size of the globe
   const globeBox = new THREE.Box3().setFromObject(globe);
   const globeSize = new THREE.Vector3();
   globeBox.getSize(globeSize);
-  console.log("Globe size:", globeSize);
   globe.position.y = -5;
+  collectRoadVertexXCoordinates();
 });
 //push globe to the bottom
 
 //same for tree
 treeLoader.load("./models/tree-1.glb", (gltf) => {
   treeTemplate = gltf.scene;
-  console.log("Tree template loaded");
-  console.log(treeTemplate);
-
 });
 
-window.addEventListener("wheel", () => {
+window.addEventListener("wheel", (event) => {
+  if (event.deltaY !== 0) {
+    scrollRotationDirection = Math.sign(event.deltaY);
+  }
+
+  isScrollRotating = true;
+  clearTimeout(scrollRotationStopTimeoutId);
+  scrollRotationStopTimeoutId = setTimeout(() => {
+    isScrollRotating = false;
+  }, SCROLL_ROTATION_STOP_DELAY_MS);
+
   spawnTreeOnGlobeVertex();
 }, { passive: true });
 // Sizes
@@ -194,9 +330,12 @@ const clock = new THREE.Clock();
 
 // Animations
 const tick = () => {
-  // Clock
-  const elapsedTime = clock.getElapsedTime();
-  globeGroup.rotation.y = elapsedTime * GLOBE_ROTATION_SPEED;
+  const deltaTime = clock.getDelta();
+
+  if (isScrollRotating && globe) {
+    globe.rotation.x += scrollRotationDirection * GLOBE_ROTATION_SPEED * deltaTime;
+  }
+  removeTreesOutOfView();
 
   // Update objects
   // One rotation per second
