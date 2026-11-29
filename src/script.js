@@ -2,9 +2,69 @@ import * as THREE from "three";
 //import the GLTFLoader
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import gsap from "gsap";
+import {
+  applyOpaqueOrangeYellowEmissionMaterial,
+  applyOpaqueOrangeYellowStandardMaterial,
+  applyBlueIlluminationMaterialOpaque,
+  applyStandardMaterialShadows,
+  applyYellowIlluminationMaterial,
+  getMeshMaterials,
+  xmasSphereIncandescentMaterials,
+} from "./materials.js";
+import {
+  animateXmasSpheresDropIn,
+  getFirstMeshWithGeometry,
+  isWorldPointVisibleToCamera,
+} from "./tree-helpers.js";
 
 // Canvas
 const canvas = document.querySelector("canvas.webgl");
+const uiParticleLayer = document.querySelector(".ui-particle-layer");
+const UI_SQUARE_MIN_SIZE = 10;
+const UI_SQUARE_MAX_SIZE = 15;
+const UI_SQUARE_SPAWN_INTERVAL_MS = 140;
+const UI_SQUARE_REMOVE_DELAY_MS = 500;
+const UI_SQUARE_TRAVEL_DURATION_SECONDS = 4.6;
+
+const spawnFallingUiSquare = () => {
+  if (!uiParticleLayer) {
+    return;
+  }
+
+  const size =
+    UI_SQUARE_MIN_SIZE +
+    Math.random() * (UI_SQUARE_MAX_SIZE - UI_SQUARE_MIN_SIZE);
+  const square = document.createElement("div");
+  square.className = "ui-falling-square";
+  square.style.width = `${size}px`;
+  square.style.height = `${size}px`;
+  const spawnFromTop = Math.random() < 0.5;
+  if (spawnFromTop) {
+    square.style.left = `${Math.random() * window.innerWidth}px`;
+    square.style.top = `${-size}px`;
+  } else {
+    square.style.left = `${window.innerWidth + size}px`;
+    square.style.top = `${Math.random() * window.innerHeight}px`;
+  }
+  uiParticleLayer.appendChild(square);
+
+  const travelDistance = window.innerHeight + size * 2;
+  gsap.to(square, {
+    duration: UI_SQUARE_TRAVEL_DURATION_SECONDS,
+    x: -travelDistance,
+    y: travelDistance,
+    ease: "none",
+    onComplete: () => {
+      window.setTimeout(() => {
+        square.remove();
+      }, UI_SQUARE_REMOVE_DELAY_MS);
+    },
+  });
+};
+
+if (uiParticleLayer) {
+  window.setInterval(spawnFallingUiSquare, UI_SQUARE_SPAWN_INTERVAL_MS);
+}
 
 // Scene
 const scene = new THREE.Scene();
@@ -16,10 +76,10 @@ scene.add(globeGroup);
 //impport a simple car model
 //build it with generic forms
 //add light to the scene
-const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+const ambientLight = new THREE.AmbientLight(0xcc8844, 0.5);
 scene.add(ambientLight);
 
-const directionalLight = new THREE.DirectionalLight(0xffffff, 5);
+const directionalLight = new THREE.DirectionalLight(0x57a0ff, 5);
 directionalLight.position.set(3, 2.5, -5);
 directionalLight.castShadow = true;
 directionalLight.shadow.mapSize.set(2048, 2048);
@@ -42,6 +102,7 @@ scene.add(directionalLight);
 const globeLoader = new GLTFLoader();
 const treeLoader = new GLTFLoader();
 const treeLoader2 = new GLTFLoader();
+const treeLoader3 = new GLTFLoader();
 const xmasTreeLoader = new GLTFLoader();
 const carLoader = new GLTFLoader();
 const moonLoader = new GLTFLoader();
@@ -49,6 +110,7 @@ const starLoader = new GLTFLoader();
 let carTrunkLid;
 let carTrunkLidOriginalZ = 0;
 let treeTemplate2;
+let treeTemplate3;
 let xmasTreeTemplate;
 let moonModel;
 let template;
@@ -57,6 +119,7 @@ let treeTemplate;
 let carModel;
 let carBodyPart;
 const carWheelParts = [];
+const xmasSphereChildren = [];
 const MAX_VERTEX_PICK_ATTEMPTS = 80;
 const TREES_PER_SCROLL = 1;
 const GLOBE_ROTATION_SPEED = 0.2;
@@ -70,13 +133,17 @@ const CAR_LID_ROTATION_STEP_DURATION_SECONDS = 0.12;
 const TREE_MIN_DISTANCE = .2;
 const ROAD_X_CLEARANCE = .2;
 const TREE_TARGET_SCALE = 0.3;
+const XMAS_TREE_SCALE_MULTIPLIER = 1.5;
 const TREE_INITIAL_SCALE = 0.0001;
 const CAR_BODY_TARGET_OPACITY = 0.45;
 const CAR_BODY_FADE_DURATION_SECONDS = 0.35;
+const XMAS_SPHERE_DROP_OFFSET_Y = 0.15;
+const XMAS_SPHERE_DROP_STAGGER_SECONDS = 0.01;
 let isScrollRotating = false;
 let scrollRotationDirection = 1;
 let scrollRotationStopTimeoutId;
 let nextTreeCullAllowedAt = 0;
+let hasActiveXmasTree = false;
 const treeCoordinates = [];
 const roadVertexXCoordinates = [];
 const cameraWorldPosition = new THREE.Vector3();
@@ -86,25 +153,10 @@ const treeOutwardNormal = new THREE.Vector3();
 const treeToCamera = new THREE.Vector3();
 const projectedPoint = new THREE.Vector3();
 const roadWorldVertex = new THREE.Vector3();
+const pointer = new THREE.Vector2();
+const raycaster = new THREE.Raycaster();
 
 const upAxis = new THREE.Vector3(0, 1, 0);
-
-const applyStandardMaterialShadows = (root) => {
-  root.traverse((child) => {
-    if (!child.isMesh) {
-      return;
-    }
-
-    const materials = Array.isArray(child.material) ? child.material : [child.material];
-    const hasStandardMaterial = materials.some((material) => material?.isMeshStandardMaterial);
-    if (!hasStandardMaterial) {
-      return;
-    }
-
-    child.castShadow = true;
-    child.receiveShadow = true;
-  });
-};
 //import the moon model and star model
 //give the moon the same yellow illumination material as the car body
 //put the main illumination on the moon
@@ -115,78 +167,20 @@ moonLoader.load('/models/moon.glb', (gltf) => {
     if (child.isMesh) {
       child.geometry.computeVertexNormals();
       child.geometry.normalizeNormals();
-      applyYellowIlluminationMaterial(child);
+      applyBlueIlluminationMaterialOpaque(child);
     }
   });
   
   scene.add(moonModel);
   moonModel.position.copy(directionalLight.position);
 });
-const applyYellowIlluminationMaterial = (mesh) => {
-  const targetOpacity = CAR_BODY_TARGET_OPACITY;
-
-  const applyMaterial = (material) => {
-    if (material?.isMeshStandardMaterial) {
-      material.color.set(0xffe066);
-      material.emissive.set(0xffd000);
-      material.emissiveIntensity = 1.2;
-      material.transparent = true;
-      material.opacity = targetOpacity;
-      material.needsUpdate = true;
-      return;
-    }
-
-    const replacementMaterial = new THREE.MeshStandardMaterial({
-      color: 0xffe066,
-      emissive: 0xffd000,
-      emissiveIntensity: 1.2,
-      transparent: true,
-      opacity: targetOpacity,
-      metalness: 0.15,
-      roughness: 0.6,
-    });
-    mesh.material = replacementMaterial;
-  };
-
-  if (Array.isArray(mesh.material)) {
-    mesh.material = mesh.material.map((material) => {
-      if (material?.isMeshStandardMaterial) {
-        material.color.set(0xffe066);
-        material.emissive.set(0xffd000);
-        material.emissiveIntensity = 1.2;
-        material.transparent = true;
-        material.opacity = targetOpacity;
-        material.needsUpdate = true;
-        return material;
-      }
-
-      return new THREE.MeshStandardMaterial({
-        color: 0xffe066,
-        emissive: 0xffd000,
-        emissiveIntensity: 1.2,
-        transparent: true,
-        opacity: targetOpacity,
-        metalness: 0.15,
-        roughness: 0.6,
-      });
-    });
-    return;
-  }
-
-  applyMaterial(mesh.material);
-};
-
-const getMeshMaterials = (mesh) => {
-  const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-  return materials.filter(Boolean);
-};
 
 const fadeInCarBody = () => {
   if (!carBodyPart) {
     return;
   }
 
-  applyYellowIlluminationMaterial(carBodyPart);
+  applyYellowIlluminationMaterial(carBodyPart, CAR_BODY_TARGET_OPACITY);
   carBodyPart.visible = true;
   const materials = getMeshMaterials(carBodyPart);
   gsap.killTweensOf(materials);
@@ -218,17 +212,6 @@ const fadeOutCarBody = () => {
       }
     },
   });
-};
-
-const getFirstMeshWithGeometry = (root) => {
-  let meshWithGeometry = null;
-  root.traverse((child) => {
-    if (meshWithGeometry || !child.isMesh || !child.geometry?.attributes?.position) {
-      return;
-    }
-    meshWithGeometry = child;
-  });
-  return meshWithGeometry;
 };
 
 const isTooCloseToExistingTree = (candidateLocalPosition) => {
@@ -269,21 +252,6 @@ const collectRoadVertexXCoordinates = () => {
   }
 };
 
-const isWorldPointVisibleToCamera = (worldPoint, worldNormal) => {
-  treeToCamera.copy(cameraWorldPosition).sub(worldPoint).normalize();
-  if (worldNormal.dot(treeToCamera) <= 0) {
-    return false;
-  }
-
-  projectedPoint.copy(worldPoint).project(camera);
-  return (
-    projectedPoint.z >= -1 &&
-    projectedPoint.z <= 1 &&
-    Math.abs(projectedPoint.x) <= 1 &&
-    Math.abs(projectedPoint.y) <= 1
-  );
-};
-
 const removeTreesOutOfView = () => {
   if (!globe || treeCoordinates.length === 0) {
     return;
@@ -313,7 +281,13 @@ const removeTreesOutOfView = () => {
         z: TREE_INITIAL_SCALE,
         ease: "power2.in",
         onComplete: () => {
+          if (treeData.isXmasTree && treeData.planeMesh?.isMesh) {
+            applyOpaqueOrangeYellowStandardMaterial(treeData.planeMesh);
+          }
           treeData.treeRoot.removeFromParent();
+          if (treeData.isXmasTree) {
+            hasActiveXmasTree = false;
+          }
           const treeDataIndex = treeCoordinates.indexOf(treeData);
           if (treeDataIndex !== -1) {
             treeCoordinates.splice(treeDataIndex, 1);
@@ -325,7 +299,11 @@ const removeTreesOutOfView = () => {
 };
 
 const spawnTreeOnGlobeVertex = () => {
-  if (!globe || !treeTemplate) {
+  const availableTreeTemplates = [treeTemplate, treeTemplate2, treeTemplate3].filter(Boolean);
+  if (xmasTreeTemplate && !hasActiveXmasTree) {
+    availableTreeTemplates.push(xmasTreeTemplate);
+  }
+  if (!globe || availableTreeTemplates.length === 0) {
     return;
   }
 
@@ -357,7 +335,16 @@ const spawnTreeOnGlobeVertex = () => {
     const candidateWorldVertex = localVertex.applyMatrix4(globeMesh.matrixWorld);
     const candidateWorldNormal = localNormal.transformDirection(globeMesh.matrixWorld).normalize();
 
-    if (isWorldPointVisibleToCamera(candidateWorldVertex, candidateWorldNormal)) {
+    if (
+      isWorldPointVisibleToCamera(
+        candidateWorldVertex,
+        candidateWorldNormal,
+        cameraWorldPosition,
+        projectedPoint,
+        treeToCamera,
+        camera
+      )
+    ) {
       visibleVertexCandidates.push({
         worldVertex: candidateWorldVertex,
         worldNormal: candidateWorldNormal,
@@ -394,8 +381,12 @@ const spawnTreeOnGlobeVertex = () => {
     return;
   }
 
+  const randomTreeTemplateIndex = Math.floor(Math.random() * availableTreeTemplates.length);
+  const selectedTreeTemplate = availableTreeTemplates[randomTreeTemplateIndex];
+  const isXmasTree = selectedTreeTemplate === xmasTreeTemplate;
   const treeRoot = new THREE.Group();
-  const tree = treeTemplate.clone(true);
+  const tree = selectedTreeTemplate.clone(true);
+  const planeMesh = isXmasTree ? tree.getObjectByName("Plane") : null;
   const treeBounds = new THREE.Box3().setFromObject(tree);
   const treeBottomOffset = treeBounds.min.y+.5;
   const localTreeNormal = worldNormal
@@ -415,13 +406,19 @@ const spawnTreeOnGlobeVertex = () => {
     tree,
     localPosition: localTreePosition.clone(),
     isRemoving: false,
+    isXmasTree,
+    planeMesh,
   });
+
+  const treeTargetScale = isXmasTree
+    ? TREE_TARGET_SCALE * XMAS_TREE_SCALE_MULTIPLIER
+    : TREE_TARGET_SCALE;
 
   gsap.to(treeRoot.scale, {
     duration: 0.7,
-    x: TREE_TARGET_SCALE,
-    y: TREE_TARGET_SCALE,
-    z: TREE_TARGET_SCALE,
+    x: treeTargetScale,
+    y: treeTargetScale,
+    z: treeTargetScale,
     ease: "back.out(2.5)",
   });
 
@@ -442,6 +439,43 @@ const spawnTreeOnGlobeVertex = () => {
     }
   });
 
+  if (isXmasTree) {
+    hasActiveXmasTree = true;
+    animateXmasSpheresDropIn(
+      tree,
+      gsap,
+      XMAS_SPHERE_DROP_OFFSET_Y,
+      XMAS_SPHERE_DROP_STAGGER_SECONDS
+    );
+  }
+
+};
+
+const applyXmasPlaneMaterialOnClick = (event) => {
+  if (!canvas || !camera) {
+    return;
+  }
+
+  const activeXmasTree = treeCoordinates.find(
+    (treeData) => treeData.isXmasTree && !treeData.isRemoving
+  );
+  if (!activeXmasTree) {
+    return;
+  }
+
+  const canvasRect = canvas.getBoundingClientRect();
+  pointer.x = ((event.clientX - canvasRect.left) / canvasRect.width) * 2 - 1;
+  pointer.y = -((event.clientY - canvasRect.top) / canvasRect.height) * 2 + 1;
+  raycaster.setFromCamera(pointer, camera);
+
+  const intersects = raycaster.intersectObject(activeXmasTree.treeRoot, true);
+  if (intersects.length === 0) {
+    return;
+  }
+
+  if (activeXmasTree.planeMesh?.isMesh) {
+    applyOpaqueOrangeYellowEmissionMaterial(activeXmasTree.planeMesh);
+  }
 };
 
 globeLoader.load("./models/globe.glb", (gltf) => {
@@ -463,6 +497,32 @@ treeLoader.load("./models/tree-1.glb", (gltf) => {
   applyStandardMaterialShadows(treeTemplate);
 });
 
+treeLoader2.load("./models/tree-2.glb", (gltf) => {
+  treeTemplate2 = gltf.scene;
+  applyStandardMaterialShadows(treeTemplate2);
+});
+
+treeLoader3.load("./models/tree-3.glb", (gltf) => {
+  treeTemplate3 = gltf.scene;
+  applyStandardMaterialShadows(treeTemplate3);
+});
+
+xmasTreeLoader.load("./models/xmastree.glb", (gltf) => {
+  xmasTreeTemplate = gltf.scene;
+  xmasSphereChildren.length = 0;
+
+  xmasTreeTemplate.traverse((child) => {
+    if (child.name && child.name.startsWith("Sphere")) {
+      child.visible = false;
+      if (child.isMesh) {
+        const randomMaterialIndex = Math.floor(Math.random() * xmasSphereIncandescentMaterials.length);
+        child.material = xmasSphereIncandescentMaterials[randomMaterialIndex];
+      }
+      xmasSphereChildren.push(child);
+    }
+  });
+});
+
 carLoader.load("./models/car.glb", (gltf) => {
   carModel = gltf.scene;
   applyStandardMaterialShadows(carModel);
@@ -476,7 +536,7 @@ carLoader.load("./models/car.glb", (gltf) => {
     if (child.name === "body002" && child.isMesh) {
       carBodyPart = child;
       child.castShadow = false;
-      applyYellowIlluminationMaterial(carBodyPart);
+      applyYellowIlluminationMaterial(carBodyPart, CAR_BODY_TARGET_OPACITY);
       getMeshMaterials(carBodyPart).forEach((material) => {
         material.opacity = 0;
       });
@@ -548,6 +608,8 @@ window.addEventListener("wheel", (event) => {
   }
  
 }, { passive: true });
+
+window.addEventListener("click", applyXmasPlaneMaterialOnClick);
 // Sizes
 const sizes = {
   width: window.innerWidth,
