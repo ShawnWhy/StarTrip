@@ -21,6 +21,14 @@ scene.add(ambientLight);
 
 const light = new THREE.DirectionalLight(0xffffff, 5);
 light.position.set(5, 5, 5);
+light.castShadow = true;
+light.shadow.mapSize.set(2048, 2048);
+light.shadow.camera.near = 0.5;
+light.shadow.camera.far = 30;
+light.shadow.camera.left = -10;
+light.shadow.camera.right = 10;
+light.shadow.camera.top = 10;
+light.shadow.camera.bottom = -10;
 scene.add(light); 
 //import a model from src/models/globe and made them into const
 
@@ -37,14 +45,20 @@ const carLoader = new GLTFLoader();
 let globe;
 let treeTemplate;
 let carModel;
-let hasSpawnedTree = false;
+let carBodyPart;
+const carWheelParts = [];
 const MAX_VERTEX_PICK_ATTEMPTS = 80;
+const TREES_PER_SCROLL = 1;
 const GLOBE_ROTATION_SPEED = 0.2;
 const SCROLL_ROTATION_STOP_DELAY_MS = 500;
-const TREE_MIN_DISTANCE = 1;
-const ROAD_X_CLEARANCE = 1;
+const CAR_WHEEL_ROTATION_PER_SCROLL = 4 * Math.PI;
+const CAR_WHEEL_ROTATION_TWEEN_DURATION_SECONDS = 0.2;
+const TREE_MIN_DISTANCE = .2;
+const ROAD_X_CLEARANCE = .2;
 const TREE_TARGET_SCALE = 0.3;
 const TREE_INITIAL_SCALE = 0.0001;
+const CAR_BODY_TARGET_OPACITY = 0.45;
+const CAR_BODY_FADE_DURATION_SECONDS = 0.35;
 let isScrollRotating = false;
 let scrollRotationDirection = 1;
 let scrollRotationStopTimeoutId;
@@ -59,6 +73,121 @@ const projectedPoint = new THREE.Vector3();
 const roadWorldVertex = new THREE.Vector3();
 
 const upAxis = new THREE.Vector3(0, 1, 0);
+
+const applyStandardMaterialShadows = (root) => {
+  root.traverse((child) => {
+    if (!child.isMesh) {
+      return;
+    }
+
+    const materials = Array.isArray(child.material) ? child.material : [child.material];
+    const hasStandardMaterial = materials.some((material) => material?.isMeshStandardMaterial);
+    if (!hasStandardMaterial) {
+      return;
+    }
+
+    child.castShadow = true;
+    child.receiveShadow = true;
+  });
+};
+
+const applyYellowIlluminationMaterial = (mesh) => {
+  const targetOpacity = CAR_BODY_TARGET_OPACITY;
+
+  const applyMaterial = (material) => {
+    if (material?.isMeshStandardMaterial) {
+      material.color.set(0xffe066);
+      material.emissive.set(0xffd000);
+      material.emissiveIntensity = 1.2;
+      material.transparent = true;
+      material.opacity = targetOpacity;
+      material.needsUpdate = true;
+      return;
+    }
+
+    const replacementMaterial = new THREE.MeshStandardMaterial({
+      color: 0xffe066,
+      emissive: 0xffd000,
+      emissiveIntensity: 1.2,
+      transparent: true,
+      opacity: targetOpacity,
+      metalness: 0.15,
+      roughness: 0.6,
+    });
+    mesh.material = replacementMaterial;
+  };
+
+  if (Array.isArray(mesh.material)) {
+    mesh.material = mesh.material.map((material) => {
+      if (material?.isMeshStandardMaterial) {
+        material.color.set(0xffe066);
+        material.emissive.set(0xffd000);
+        material.emissiveIntensity = 1.2;
+        material.transparent = true;
+        material.opacity = targetOpacity;
+        material.needsUpdate = true;
+        return material;
+      }
+
+      return new THREE.MeshStandardMaterial({
+        color: 0xffe066,
+        emissive: 0xffd000,
+        emissiveIntensity: 1.2,
+        transparent: true,
+        opacity: targetOpacity,
+        metalness: 0.15,
+        roughness: 0.6,
+      });
+    });
+    return;
+  }
+
+  applyMaterial(mesh.material);
+};
+
+const getMeshMaterials = (mesh) => {
+  const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+  return materials.filter(Boolean);
+};
+
+const fadeInCarBody = () => {
+  if (!carBodyPart) {
+    return;
+  }
+
+  applyYellowIlluminationMaterial(carBodyPart);
+  carBodyPart.visible = true;
+  const materials = getMeshMaterials(carBodyPart);
+  gsap.killTweensOf(materials);
+  materials.forEach((material) => {
+    material.transparent = true;
+    material.opacity = 0;
+  });
+  gsap.to(materials, {
+    duration: CAR_BODY_FADE_DURATION_SECONDS,
+    opacity: CAR_BODY_TARGET_OPACITY,
+    ease: "power2.out",
+  });
+};
+
+const fadeOutCarBody = () => {
+  if (!carBodyPart) {
+    return;
+  }
+
+  const materials = getMeshMaterials(carBodyPart);
+  gsap.killTweensOf(materials);
+  gsap.to(materials, {
+    duration: CAR_BODY_FADE_DURATION_SECONDS,
+    opacity: 0,
+    ease: "power2.in",
+    onComplete: () => {
+      if (carBodyPart) {
+        carBodyPart.visible = false;
+      }
+    },
+  });
+};
 
 const getFirstMeshWithGeometry = (root) => {
   let meshWithGeometry = null;
@@ -165,7 +294,7 @@ const removeTreesOutOfView = () => {
 };
 
 const spawnTreeOnGlobeVertex = () => {
-  if (hasSpawnedTree || !globe || !treeTemplate) {
+  if (!globe || !treeTemplate) {
     return;
   }
 
@@ -237,7 +366,7 @@ const spawnTreeOnGlobeVertex = () => {
   const treeRoot = new THREE.Group();
   const tree = treeTemplate.clone(true);
   const treeBounds = new THREE.Box3().setFromObject(tree);
-  const treeBottomOffset = treeBounds.min.y;
+  const treeBottomOffset = treeBounds.min.y+.5;
   const localTreeNormal = worldNormal
     .clone()
     .transformDirection(new THREE.Matrix4().copy(globe.matrixWorld).invert())
@@ -282,14 +411,11 @@ const spawnTreeOnGlobeVertex = () => {
     }
   });
 
-  hasSpawnedTree = true;
-  setTimeout(() => {
-    hasSpawnedTree = false;
-  }, 500); // Reset after 1 second (adjust as needed)
 };
 
 globeLoader.load("./models/globe.glb", (gltf) => {
   globe = gltf.scene;
+  applyStandardMaterialShadows(globe);
   globeGroup.add(globe);
   //get the size of the globe
   const globeBox = new THREE.Box3().setFromObject(globe);
@@ -303,10 +429,31 @@ globeLoader.load("./models/globe.glb", (gltf) => {
 //same for tree
 treeLoader.load("./models/tree-1.glb", (gltf) => {
   treeTemplate = gltf.scene;
+  applyStandardMaterialShadows(treeTemplate);
 });
 
 carLoader.load("./models/car.glb", (gltf) => {
   carModel = gltf.scene;
+  applyStandardMaterialShadows(carModel);
+  carWheelParts.length = 0;
+  carModel.traverse((child) => {
+    if (child.name === "body002" && child.isMesh) {
+      carBodyPart = child;
+      applyYellowIlluminationMaterial(carBodyPart);
+      getMeshMaterials(carBodyPart).forEach((material) => {
+        material.opacity = 0;
+      });
+      child.visible = false;
+    }
+
+    if (
+      carWheelParts.length < 4 &&
+      child.name &&
+      child.name.toLowerCase().startsWith("wheel")
+    ) {
+      carWheelParts.push(child);
+    }
+  });
   carModel.position.y = -5;
   scene.add(carModel);
 });
@@ -320,9 +467,23 @@ window.addEventListener("wheel", (event) => {
   clearTimeout(scrollRotationStopTimeoutId);
   scrollRotationStopTimeoutId = setTimeout(() => {
     isScrollRotating = false;
+    fadeOutCarBody();
   }, SCROLL_ROTATION_STOP_DELAY_MS);
 
-  spawnTreeOnGlobeVertex();
+  for (let treeIndex = 0; treeIndex < TREES_PER_SCROLL; treeIndex++) {
+    spawnTreeOnGlobeVertex();
+  }
+
+  fadeInCarBody();
+  carWheelParts.forEach((wheelPart) => {
+    gsap.killTweensOf(wheelPart.rotation);
+    gsap.to(wheelPart.rotation, {
+      duration: CAR_WHEEL_ROTATION_TWEEN_DURATION_SECONDS,
+      x: `-=${CAR_WHEEL_ROTATION_PER_SCROLL}`,
+      ease: "power2.inOut",
+    });
+  });
+ 
 }, { passive: true });
 // Sizes
 const sizes = {
@@ -352,6 +513,8 @@ scene.add(camera);
 const renderer = new THREE.WebGLRenderer({
   canvas: canvas,
 });
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.setSize(sizes.width, sizes.height);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 

@@ -16,5 +16,7 @@ npm run build
 ```
 
 ## Interaction
-- Scroll with your mouse wheel to spawn the tree.
-- The tree pops onto a random globe vertex and aligns to that vertex normal.
+- Scroll with your mouse wheel to spawn three trees.
+- The trees pop onto random globe vertices and align to those vertex normals.
+- Directional lighting now casts and receives shadows on standard-material meshes.
+- On scroll, the car mesh named `body002` fades in with a transparent yellow emissive material, then starts fading out 0.03 seconds after scrolling stops.
