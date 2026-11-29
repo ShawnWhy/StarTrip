@@ -139,11 +139,16 @@ const CAR_BODY_TARGET_OPACITY = 0.45;
 const CAR_BODY_FADE_DURATION_SECONDS = 0.35;
 const XMAS_SPHERE_DROP_OFFSET_Y = 0.15;
 const XMAS_SPHERE_DROP_STAGGER_SECONDS = 0.01;
+const INITIAL_TREE_SPAWN_COUNT = 5;
+const REQUIRED_INITIAL_TREE_SPAWN_ASSET_COUNT = 5;
 let isScrollRotating = false;
 let scrollRotationDirection = 1;
 let scrollRotationStopTimeoutId;
 let nextTreeCullAllowedAt = 0;
 let hasActiveXmasTree = false;
+let loadedInitialTreeSpawnAssetCount = 0;
+let hasTriggeredInitialTreeSpawns = false;
+let isSceneReadyForInitialTreeSpawns = false;
 const treeCoordinates = [];
 const roadVertexXCoordinates = [];
 const cameraWorldPosition = new THREE.Vector3();
@@ -157,6 +162,26 @@ const pointer = new THREE.Vector2();
 const raycaster = new THREE.Raycaster();
 
 const upAxis = new THREE.Vector3(0, 1, 0);
+
+const tryTriggerInitialTreeSpawns = () => {
+  if (
+    hasTriggeredInitialTreeSpawns ||
+    !isSceneReadyForInitialTreeSpawns ||
+    loadedInitialTreeSpawnAssetCount < REQUIRED_INITIAL_TREE_SPAWN_ASSET_COUNT
+  ) {
+    return;
+  }
+
+  hasTriggeredInitialTreeSpawns = true;
+  for (let spawnIndex = 0; spawnIndex < INITIAL_TREE_SPAWN_COUNT; spawnIndex++) {
+    spawnTreeOnGlobeVertex();
+  }
+};
+
+const markInitialTreeSpawnAssetLoaded = () => {
+  loadedInitialTreeSpawnAssetCount += 1;
+  tryTriggerInitialTreeSpawns();
+};
 //import the moon model and star model
 //give the moon the same yellow illumination material as the car body
 //put the main illumination on the moon
@@ -488,6 +513,7 @@ globeLoader.load("./models/globe.glb", (gltf) => {
   globeBox.getSize(globeSize);
   globe.position.y = -5;
   collectRoadVertexXCoordinates();
+  markInitialTreeSpawnAssetLoaded();
 });
 //push globe to the bottom
 
@@ -495,16 +521,19 @@ globeLoader.load("./models/globe.glb", (gltf) => {
 treeLoader.load("./models/tree-1.glb", (gltf) => {
   treeTemplate = gltf.scene;
   applyStandardMaterialShadows(treeTemplate);
+  markInitialTreeSpawnAssetLoaded();
 });
 
 treeLoader2.load("./models/tree-2.glb", (gltf) => {
   treeTemplate2 = gltf.scene;
   applyStandardMaterialShadows(treeTemplate2);
+  markInitialTreeSpawnAssetLoaded();
 });
 
 treeLoader3.load("./models/tree-3.glb", (gltf) => {
   treeTemplate3 = gltf.scene;
   applyStandardMaterialShadows(treeTemplate3);
+  markInitialTreeSpawnAssetLoaded();
 });
 
 xmasTreeLoader.load("./models/xmastree.glb", (gltf) => {
@@ -521,6 +550,7 @@ xmasTreeLoader.load("./models/xmastree.glb", (gltf) => {
       xmasSphereChildren.push(child);
     }
   });
+  markInitialTreeSpawnAssetLoaded();
 });
 
 carLoader.load("./models/car.glb", (gltf) => {
@@ -642,6 +672,8 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.setSize(sizes.width, sizes.height);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+isSceneReadyForInitialTreeSpawns = true;
+tryTriggerInitialTreeSpawns();
 
 // Clock
 const clock = new THREE.Clock();
