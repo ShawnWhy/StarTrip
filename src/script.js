@@ -19,17 +19,17 @@ scene.add(globeGroup);
 const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
 scene.add(ambientLight);
 
-const light = new THREE.DirectionalLight(0xffffff, 5);
-light.position.set(5, 5, 5);
-light.castShadow = true;
-light.shadow.mapSize.set(2048, 2048);
-light.shadow.camera.near = 0.5;
-light.shadow.camera.far = 30;
-light.shadow.camera.left = -10;
-light.shadow.camera.right = 10;
-light.shadow.camera.top = 10;
-light.shadow.camera.bottom = -10;
-scene.add(light); 
+const directionalLight = new THREE.DirectionalLight(0xffffff, 5);
+directionalLight.position.set(3, 2.5, -5);
+directionalLight.castShadow = true;
+directionalLight.shadow.mapSize.set(2048, 2048);
+directionalLight.shadow.camera.near = 0.5;
+directionalLight.shadow.camera.far = 30;
+directionalLight.shadow.camera.left = -10;
+directionalLight.shadow.camera.right = 10;
+directionalLight.shadow.camera.top = 10;
+directionalLight.shadow.camera.bottom = -10;
+scene.add(directionalLight); 
 //import a model from src/models/globe and made them into const
 
 
@@ -41,7 +41,17 @@ scene.add(light);
 
 const globeLoader = new GLTFLoader();
 const treeLoader = new GLTFLoader();
+const treeLoader2 = new GLTFLoader();
+const xmasTreeLoader = new GLTFLoader();
 const carLoader = new GLTFLoader();
+const moonLoader = new GLTFLoader();
+const starLoader = new GLTFLoader();
+let carTrunkLid;
+let carTrunkLidOriginalZ = 0;
+let treeTemplate2;
+let xmasTreeTemplate;
+let moonModel;
+let template;
 let globe;
 let treeTemplate;
 let carModel;
@@ -51,8 +61,12 @@ const MAX_VERTEX_PICK_ATTEMPTS = 80;
 const TREES_PER_SCROLL = 1;
 const GLOBE_ROTATION_SPEED = 0.2;
 const SCROLL_ROTATION_STOP_DELAY_MS = 500;
+const TREE_CULL_AFTER_SCROLL_DELAY_MS = 200;
 const CAR_WHEEL_ROTATION_PER_SCROLL = 4 * Math.PI;
 const CAR_WHEEL_ROTATION_TWEEN_DURATION_SECONDS = 0.2;
+const CAR_LID_ROTATION_SWING = 0.1 * Math.PI;
+const CAR_LID_MAX_ROTATION_FROM_ORIGIN = 0.2 * Math.PI;
+const CAR_LID_ROTATION_STEP_DURATION_SECONDS = 0.12;
 const TREE_MIN_DISTANCE = .2;
 const ROAD_X_CLEARANCE = .2;
 const TREE_TARGET_SCALE = 0.3;
@@ -62,6 +76,7 @@ const CAR_BODY_FADE_DURATION_SECONDS = 0.35;
 let isScrollRotating = false;
 let scrollRotationDirection = 1;
 let scrollRotationStopTimeoutId;
+let nextTreeCullAllowedAt = 0;
 const treeCoordinates = [];
 const roadVertexXCoordinates = [];
 const cameraWorldPosition = new THREE.Vector3();
@@ -90,7 +105,23 @@ const applyStandardMaterialShadows = (root) => {
     child.receiveShadow = true;
   });
 };
-
+//import the moon model and star model
+//give the moon the same yellow illumination material as the car body
+//put the main illumination on the moon
+moonLoader.load('/models/moon.glb', (gltf) => {
+  moonModel = gltf.scene;
+  //flip the normal of the moon so it faces the scene correctly
+  moonModel.traverse((child) => {
+    if (child.isMesh) {
+      child.geometry.computeVertexNormals();
+      child.geometry.normalizeNormals();
+      applyYellowIlluminationMaterial(child);
+    }
+  });
+  
+  scene.add(moonModel);
+  moonModel.position.copy(directionalLight.position);
+});
 const applyYellowIlluminationMaterial = (mesh) => {
   const targetOpacity = CAR_BODY_TARGET_OPACITY;
 
@@ -417,7 +448,7 @@ globeLoader.load("./models/globe.glb", (gltf) => {
   globe = gltf.scene;
   applyStandardMaterialShadows(globe);
   globeGroup.add(globe);
-  //get the size of the globe
+  //get the size of the globeF
   const globeBox = new THREE.Box3().setFromObject(globe);
   const globeSize = new THREE.Vector3();
   globeBox.getSize(globeSize);
@@ -437,6 +468,11 @@ carLoader.load("./models/car.glb", (gltf) => {
   applyStandardMaterialShadows(carModel);
   carWheelParts.length = 0;
   carModel.traverse((child) => {
+    if (!carTrunkLid && child.name === "lid") {
+      carTrunkLid = child;
+      carTrunkLidOriginalZ = child.rotation.z;
+    }
+
     if (child.name === "body002" && child.isMesh) {
       carBodyPart = child;
       child.castShadow = false;
@@ -465,6 +501,7 @@ window.addEventListener("wheel", (event) => {
   }
 
   isScrollRotating = true;
+  nextTreeCullAllowedAt = performance.now() + TREE_CULL_AFTER_SCROLL_DELAY_MS;
   clearTimeout(scrollRotationStopTimeoutId);
   scrollRotationStopTimeoutId = setTimeout(() => {
     isScrollRotating = false;
@@ -484,6 +521,31 @@ window.addEventListener("wheel", (event) => {
       ease: "power2.inOut",
     });
   });
+
+  if (carTrunkLid) {
+    const lidMinZ = carTrunkLidOriginalZ - CAR_LID_MAX_ROTATION_FROM_ORIGIN;
+    const firstLidTargetZ = Math.max(carTrunkLid.rotation.z - CAR_LID_ROTATION_SWING, lidMinZ);
+    const secondLidTargetZ = Math.max(firstLidTargetZ - CAR_LID_ROTATION_SWING, lidMinZ);
+
+    gsap.killTweensOf(carTrunkLid.rotation);
+    gsap
+      .timeline()
+      .to(carTrunkLid.rotation, {
+        duration: CAR_LID_ROTATION_STEP_DURATION_SECONDS,
+        z: firstLidTargetZ,
+        ease: "power2.inOut",
+      })
+      .to(carTrunkLid.rotation, {
+        duration: CAR_LID_ROTATION_STEP_DURATION_SECONDS,
+        z: secondLidTargetZ,
+        ease: "power2.inOut",
+      })
+      .to(carTrunkLid.rotation, {
+        duration: CAR_LID_ROTATION_STEP_DURATION_SECONDS,
+        z: carTrunkLidOriginalZ,
+        ease: "power2.inOut",
+      });
+  }
  
 }, { passive: true });
 // Sizes
@@ -532,7 +594,9 @@ const tick = () => {
   if (isScrollRotating && globe) {
     globe.rotation.x += scrollRotationDirection * GLOBE_ROTATION_SPEED * deltaTime;
   }
-  removeTreesOutOfView();
+  if (performance.now() >= nextTreeCullAllowedAt) {
+    removeTreesOutOfView();
+  }
 
   // Update objects
   // One rotation per second
