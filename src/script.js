@@ -33,8 +33,10 @@ scene.add(light);
 
 const globeLoader = new GLTFLoader();
 const treeLoader = new GLTFLoader();
+const carLoader = new GLTFLoader();
 let globe;
 let treeTemplate;
+let carModel;
 let hasSpawnedTree = false;
 const MAX_VERTEX_PICK_ATTEMPTS = 80;
 const GLOBE_ROTATION_SPEED = 0.2;
@@ -303,6 +305,12 @@ treeLoader.load("./models/tree-1.glb", (gltf) => {
   treeTemplate = gltf.scene;
 });
 
+carLoader.load("./models/car.glb", (gltf) => {
+  carModel = gltf.scene;
+  carModel.position.y = -5;
+  scene.add(carModel);
+});
+
 window.addEventListener("wheel", (event) => {
   if (event.deltaY !== 0) {
     scrollRotationDirection = Math.sign(event.deltaY);
@@ -335,7 +343,9 @@ window.addEventListener("resize", () => {
 
 // Camera
 const camera = new THREE.PerspectiveCamera(75, sizes.width / sizes.height);
-camera.position.z = 3;
+camera.position.z = 5;
+camera.position.y = .5;
+camera.position.x = 1.5;
 scene.add(camera);
 
 // RendererM
