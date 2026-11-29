@@ -439,6 +439,7 @@ carLoader.load("./models/car.glb", (gltf) => {
   carModel.traverse((child) => {
     if (child.name === "body002" && child.isMesh) {
       carBodyPart = child;
+      child.castShadow = false;
       applyYellowIlluminationMaterial(carBodyPart);
       getMeshMaterials(carBodyPart).forEach((material) => {
         material.opacity = 0;
