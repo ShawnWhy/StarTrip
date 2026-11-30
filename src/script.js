@@ -90,6 +90,10 @@ directionalLight.shadow.camera.right = 10;
 directionalLight.shadow.camera.top = 10;
 directionalLight.shadow.camera.bottom = -10;
 scene.add(directionalLight); 
+
+const starLightTarget = new THREE.Object3D();
+starLightTarget.position.set(0, 0, 0);
+scene.add(starLightTarget);
 //import a model from src/models/globe and made them into const
 
 
@@ -135,6 +139,10 @@ const ROAD_X_CLEARANCE = .2;
 const TREE_TARGET_SCALE = 0.3;
 const XMAS_TREE_SCALE_MULTIPLIER = 1.5;
 const TREE_INITIAL_SCALE = 0.0001;
+const STAR_DIRECTIONAL_LIGHT_INTENSITY = 0.18;
+const STAR_FALL_ANGLE_DEGREES = 30;
+const STAR_FALL_PAST_GLOBE_MARGIN = 0.6;
+const STAR_FALL_DURATION_SECONDS = 1.4;
 const CAR_BODY_TARGET_OPACITY = 0.45;
 const CAR_BODY_FADE_DURATION_SECONDS = 0.35;
 const XMAS_SPHERE_DROP_OFFSET_Y = 0.15;
@@ -150,6 +158,7 @@ let loadedInitialTreeSpawnAssetCount = 0;
 let hasTriggeredInitialTreeSpawns = false;
 let isSceneReadyForInitialTreeSpawns = false;
 const treeCoordinates = [];
+const skyStars = [];
 const roadVertexXCoordinates = [];
 const cameraWorldPosition = new THREE.Vector3();
 const globeWorldPosition = new THREE.Vector3();
@@ -162,6 +171,18 @@ const pointer = new THREE.Vector2();
 const raycaster = new THREE.Raycaster();
 
 const upAxis = new THREE.Vector3(0, 1, 0);
+
+const setRayFromEvent = (event) => {
+  if (!canvas || !camera) {
+    return false;
+  }
+
+  const canvasRect = canvas.getBoundingClientRect();
+  pointer.x = ((event.clientX - canvasRect.left) / canvasRect.width) * 2 - 1;
+  pointer.y = -((event.clientY - canvasRect.top) / canvasRect.height) * 2 + 1;
+  raycaster.setFromCamera(pointer, camera);
+  return true;
+};
 
 const tryTriggerInitialTreeSpawns = () => {
   if (
@@ -496,15 +517,38 @@ const addStarToSky = (starPosition) => {
     new THREE.MeshStandardMaterial({ color: 0xffffff })
   );
 
+  const randomMaterialIndex = Math.floor(
+    Math.random() * xmasSphereIncandescentMaterials.length
+  );
+  const starMaterial = xmasSphereIncandescentMaterials[randomMaterialIndex];
+  const starColor = new THREE.Color(starMaterial.color);
+
+  const newLight = new THREE.DirectionalLight(
+    starColor,
+    STAR_DIRECTIONAL_LIGHT_INTENSITY
+  );
+  newLight.position.copy(starPosition);
+  newLight.target = starLightTarget;
+  scene.add(newLight);
+
+  const skyStarData = {
+    starRoot: star,
+    light: newLight,
+    isMoving: false,
+  };
+  star.userData.skyStarData = skyStarData;
+  star.traverse((child) => {
+    child.userData.skyStarData = skyStarData;
+  });
+
   star.children.forEach((child) => {
     if (child.isMesh) {
-      //apply one of the light materials to the star child
-      const randomMaterialIndex = Math.floor(Math.random() * xmasSphereIncandescentMaterials.length);
-      child.material = xmasSphereIncandescentMaterials[randomMaterialIndex];
+      child.material = starMaterial;
     }
   });
   star.position.copy(starPosition);
   scene.add(star);
+  skyStars.push(skyStarData);
 };
 
 const createStarsInSky = () => {
@@ -514,8 +558,107 @@ const createStarsInSky = () => {
   });
 };
 
+const removeSkyStar = (skyStarData) => {
+  const skyStarIndex = skyStars.indexOf(skyStarData);
+  if (skyStarIndex !== -1) {
+    skyStars.splice(skyStarIndex, 1);
+  }
+
+  if (skyStarData.starRoot?.parent) {
+    skyStarData.starRoot.parent.remove(skyStarData.starRoot);
+  }
+  if (skyStarData.light?.parent) {
+    skyStarData.light.parent.remove(skyStarData.light);
+  }
+};
+
+const moveStarPastGlobe = (skyStarData) => {
+  if (!skyStarData || skyStarData.isMoving || !skyStarData.starRoot) {
+    return;
+  }
+
+  const starRoot = skyStarData.starRoot;
+  const light = skyStarData.light;
+  const globeBounds = new THREE.Box3().setFromObject(globeGroup);
+  if (globeBounds.isEmpty()) {
+    skyStarData.isMoving = true;
+    gsap.to(starRoot.position, {
+      duration: STAR_FALL_DURATION_SECONDS,
+      y: starRoot.position.y - 5,
+      ease: "power1.in",
+      onUpdate: () => {
+        if (light) {
+          light.position.copy(starRoot.position);
+        }
+      },
+      onComplete: () => {
+        removeSkyStar(skyStarData);
+      },
+    });
+    return;
+  }
+
+  const globeCenter = new THREE.Vector3();
+  globeBounds.getCenter(globeCenter);
+  const targetY = globeBounds.min.y - STAR_FALL_PAST_GLOBE_MARGIN;
+  const fallDistance = Math.max(0.5, starRoot.position.y - targetY);
+  const horizontalDistance = Math.tan(THREE.MathUtils.degToRad(STAR_FALL_ANGLE_DEGREES)) * fallDistance;
+
+  const horizontalDirection = new THREE.Vector3(
+    globeCenter.x - starRoot.position.x,
+    0,
+    globeCenter.z - starRoot.position.z
+  );
+  if (horizontalDirection.lengthSq() < 0.000001) {
+    horizontalDirection.set(1, 0, 0);
+  }
+  horizontalDirection.normalize();
+
+  const targetX = starRoot.position.x + horizontalDirection.x * horizontalDistance;
+  const targetZ = starRoot.position.z + horizontalDirection.z * horizontalDistance;
+
+  skyStarData.isMoving = true;
+  gsap.to(starRoot.position, {
+    duration: STAR_FALL_DURATION_SECONDS,
+    x: targetX,
+    y: targetY,
+    z: targetZ,
+    ease: "power1.in",
+    onUpdate: () => {
+      if (light) {
+        light.position.copy(starRoot.position);
+      }
+    },
+    onComplete: () => {
+      removeSkyStar(skyStarData);
+    },
+  });
+};
+
+const handleStarClick = (event) => {
+  if (skyStars.length === 0 || !setRayFromEvent(event)) {
+    return false;
+  }
+
+  const starRoots = skyStars.map((skyStarData) => skyStarData.starRoot);
+  const starIntersections = raycaster.intersectObjects(starRoots, true);
+  if (starIntersections.length === 0) {
+    return false;
+  }
+
+  const clickedSkyStarData = starIntersections[0].object.userData.skyStarData;
+  if (!clickedSkyStarData || clickedSkyStarData.isMoving) {
+    return false;
+  }
+
+  moveStarPastGlobe(clickedSkyStarData);
+  return true;
+};
+
+
+
 const applyXmasPlaneMaterialOnClick = (event) => {
-  if (!canvas || !camera) {
+  if (!setRayFromEvent(event)) {
     return;
   }
 
@@ -525,11 +668,6 @@ const applyXmasPlaneMaterialOnClick = (event) => {
   if (!activeXmasTree) {
     return;
   }
-
-  const canvasRect = canvas.getBoundingClientRect();
-  pointer.x = ((event.clientX - canvasRect.left) / canvasRect.width) * 2 - 1;
-  pointer.y = -((event.clientY - canvasRect.top) / canvasRect.height) * 2 + 1;
-  raycaster.setFromCamera(pointer, camera);
 
   const intersects = raycaster.intersectObject(activeXmasTree.treeRoot, true);
   if (intersects.length === 0) {
@@ -541,6 +679,15 @@ const applyXmasPlaneMaterialOnClick = (event) => {
   }
 
   createStarsInSky();
+};
+
+const handleSceneClick = (event) => {
+  const clickedStar = handleStarClick(event);
+  if (clickedStar) {
+    return;
+  }
+
+  applyXmasPlaneMaterialOnClick(event);
 };
 
 globeLoader.load("./models/globe.glb", (gltf) => {
@@ -683,7 +830,7 @@ window.addEventListener("wheel", (event) => {
  
 }, { passive: true });
 
-window.addEventListener("click", applyXmasPlaneMaterialOnClick);
+window.addEventListener("click", handleSceneClick);
 // Sizes
 const sizes = {
   width: window.innerWidth,
