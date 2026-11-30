@@ -113,7 +113,7 @@ let treeTemplate2;
 let treeTemplate3;
 let xmasTreeTemplate;
 let moonModel;
-let template;
+let starTemplate;
 let globe;
 let treeTemplate;
 let carModel;
@@ -475,6 +475,44 @@ const spawnTreeOnGlobeVertex = () => {
   }
 
 };
+const findStarCoordinates = () => {
+  const starCoordinates = [];
+  const moonAnchorZ = moonModel ? moonModel.position.z : directionalLight.position.z;
+  const moonAnchorY = moonModel ? moonModel.position.y : directionalLight.position.y;
+
+  for (let i = 0; i < 12; i++) {
+    const x = (Math.random() - 0.5) * 18;
+    const y = moonAnchorY + 1 + Math.random() * 2;
+    const z = moonAnchorZ;
+    starCoordinates.push(new THREE.Vector3(x, y, z));
+  }
+  return starCoordinates;
+
+}
+const addStarToSky = (starPosition) => {
+  //clone from star template if available, otherwise create a new star
+  const star = starTemplate ? starTemplate.clone(true) : new THREE.Mesh(
+    new THREE.SphereGeometry(0.05, 8, 8),
+    new THREE.MeshStandardMaterial({ color: 0xffffff })
+  );
+
+  star.children.forEach((child) => {
+    if (child.isMesh) {
+      //apply one of the light materials to the star child
+      const randomMaterialIndex = Math.floor(Math.random() * xmasSphereIncandescentMaterials.length);
+      child.material = xmasSphereIncandescentMaterials[randomMaterialIndex];
+    }
+  });
+  star.position.copy(starPosition);
+  scene.add(star);
+};
+
+const createStarsInSky = () => {
+  const starCoordinates = findStarCoordinates();
+  starCoordinates.forEach((starPosition) => {
+    addStarToSky(starPosition);
+  });
+};
 
 const applyXmasPlaneMaterialOnClick = (event) => {
   if (!canvas || !camera) {
@@ -501,6 +539,8 @@ const applyXmasPlaneMaterialOnClick = (event) => {
   if (activeXmasTree.planeMesh?.isMesh) {
     applyOpaqueOrangeYellowEmissionMaterial(activeXmasTree.planeMesh);
   }
+
+  createStarsInSky();
 };
 
 globeLoader.load("./models/globe.glb", (gltf) => {
@@ -534,6 +574,10 @@ treeLoader3.load("./models/tree-3.glb", (gltf) => {
   treeTemplate3 = gltf.scene;
   applyStandardMaterialShadows(treeTemplate3);
   markInitialTreeSpawnAssetLoaded();
+});
+
+starLoader.load("./models/star.glb", (gltf) => {
+  starTemplate = gltf.scene;
 });
 
 xmasTreeLoader.load("./models/xmastree.glb", (gltf) => {
