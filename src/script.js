@@ -122,10 +122,12 @@ let globe;
 let treeTemplate;
 let carModel;
 let carBodyPart;
+let treeSpawnInterval = 150;
+let treeSpawnTimeout = "off"
 const carWheelParts = [];
 const xmasSphereChildren = [];
 const MAX_VERTEX_PICK_ATTEMPTS = 80;
-const TREES_PER_SCROLL = 1;
+const TREES_PER_SCROLL = 3;
 const GLOBE_ROTATION_SPEED = 0.2;
 const SCROLL_ROTATION_STOP_DELAY_MS = 500;
 const TREE_CULL_AFTER_SCROLL_DELAY_MS = 200;
@@ -149,6 +151,7 @@ const XMAS_SPHERE_DROP_OFFSET_Y = 0.15;
 const XMAS_SPHERE_DROP_STAGGER_SECONDS = 0.01;
 const INITIAL_TREE_SPAWN_COUNT = 5;
 const REQUIRED_INITIAL_TREE_SPAWN_ASSET_COUNT = 5;
+const START_PER_CLICK = 3;
 let isScrollRotating = false;
 let scrollRotationDirection = 1;
 let scrollRotationStopTimeoutId;
@@ -501,7 +504,7 @@ const findStarCoordinates = () => {
   const moonAnchorZ = moonModel ? moonModel.position.z : directionalLight.position.z;
   const moonAnchorY = moonModel ? moonModel.position.y : directionalLight.position.y;
 
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < START_PER_CLICK; i++) {
     const x = (Math.random() - 0.5) * 18;
     const y = moonAnchorY + 1 + Math.random() * 2;
     const z = moonAnchorZ;
@@ -789,9 +792,17 @@ window.addEventListener("wheel", (event) => {
     fadeOutCarBody();
   }, SCROLL_ROTATION_STOP_DELAY_MS);
 
+  //can only spawn one tree per .15 seconds, so if the user scrolls too fast, we can spawn multiple trees at once
+  
   for (let treeIndex = 0; treeIndex < TREES_PER_SCROLL; treeIndex++) {
-    spawnTreeOnGlobeVertex();
+    if (treeSpawnTimeout === "off") {
+      spawnTreeOnGlobeVertex();
+      treeSpawnTimeout = "on";
+      setTimeout(() => {  
+        treeSpawnTimeout = "off";
+      }, treeSpawnInterval);
   }
+}
 
   fadeInCarBody();
   carWheelParts.forEach((wheelPart) => {
