@@ -82,7 +82,7 @@ scene.add(ambientLight);
 const directionalLight = new THREE.DirectionalLight(0x57a0ff, 5);
 directionalLight.position.set(3, 2.5, -5);
 directionalLight.castShadow = true;
-directionalLight.shadow.mapSize.set(2048, 2048);
+directionalLight.shadow.mapSize.set(1024, 1024);
 directionalLight.shadow.camera.near = 0.5;
 directionalLight.shadow.camera.far = 30;
 directionalLight.shadow.camera.left = -10;
@@ -145,6 +145,7 @@ const STAR_DIRECTIONAL_LIGHT_INTENSITY = 0.18;
 const STAR_FALL_ANGLE_DEGREES = 30;
 const STAR_FALL_PAST_GLOBE_MARGIN = 0.6;
 const STAR_FALL_DURATION_SECONDS = 1.4;
+const STAR_FALL_STAGGER_SECONDS = 0.14;
 const CAR_BODY_TARGET_OPACITY = 0.45;
 const CAR_BODY_FADE_DURATION_SECONDS = 0.35;
 const XMAS_SPHERE_DROP_OFFSET_Y = 0.15;
@@ -160,6 +161,7 @@ let hasActiveXmasTree = false;
 let loadedInitialTreeSpawnAssetCount = 0;
 let hasTriggeredInitialTreeSpawns = false;
 let isSceneReadyForInitialTreeSpawns = false;
+let isSkyStarFallCascadeActive = false;
 const treeCoordinates = [];
 const skyStars = [];
 const roadVertexXCoordinates = [];
@@ -638,6 +640,40 @@ const moveStarPastGlobe = (skyStarData) => {
   });
 };
 
+const removeAllSkyStarLights = () => {
+  skyStars.forEach((skyStarData) => {
+    if (skyStarData.light?.parent) {
+      skyStarData.light.parent.remove(skyStarData.light);
+    }
+    skyStarData.light = null;
+  });
+};
+
+const triggerSkyStarsFallOneByOne = () => {
+  if (isSkyStarFallCascadeActive || skyStars.length === 0) {
+    return false;
+  }
+
+  const starsToFall = skyStars.filter((skyStarData) => {
+    return skyStarData.starRoot && !skyStarData.isMoving;
+  });
+  if (starsToFall.length === 0) {
+    return false;
+  }
+
+  isSkyStarFallCascadeActive = true;
+  removeAllSkyStarLights();
+  starsToFall.forEach((skyStarData, index) => {
+    gsap.delayedCall(index * STAR_FALL_STAGGER_SECONDS, () => {
+      moveStarPastGlobe(skyStarData);
+    });
+  });
+  gsap.delayedCall(starsToFall.length * STAR_FALL_STAGGER_SECONDS + STAR_FALL_DURATION_SECONDS, () => {
+    isSkyStarFallCascadeActive = false;
+  });
+  return true;
+};
+
 const handleStarClick = (event) => {
   if (skyStars.length === 0 || !setRayFromEvent(event)) {
     return false;
@@ -780,6 +816,8 @@ carLoader.load("./models/car.glb", (gltf) => {
 });
 
 window.addEventListener("wheel", (event) => {
+  triggerSkyStarsFallOneByOne();
+
   if (event.deltaY !== 0) {
     scrollRotationDirection = Math.sign(event.deltaY);
   }
@@ -847,6 +885,7 @@ const sizes = {
   width: window.innerWidth,
   height: window.innerHeight,
 };
+const RENDER_PIXEL_RATIO = .5;
 
 window.addEventListener("resize", () => {
   sizes.width = window.innerWidth;
@@ -856,7 +895,7 @@ window.addEventListener("resize", () => {
   camera.updateProjectionMatrix();
 
   renderer.setSize(sizes.width, sizes.height);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setPixelRatio(RENDER_PIXEL_RATIO);
 });
 
 // Camera
@@ -873,7 +912,7 @@ const renderer = new THREE.WebGLRenderer({
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.setSize(sizes.width, sizes.height);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(RENDER_PIXEL_RATIO);
 isSceneReadyForInitialTreeSpawns = true;
 tryTriggerInitialTreeSpawns();
 
