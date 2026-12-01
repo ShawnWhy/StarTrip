@@ -4,6 +4,14 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import gsap from "gsap";
 import bellMp3 from "./bell.mp3";
 import songMp3 from "./song.mp3";
+import carGlb from "./models/car.glb";
+import globeGlb from "./models/globe.glb";
+import moonGlb from "./models/moon.glb";
+import starGlb from "./models/star.glb";
+import tree1Glb from "./models/tree-1.glb";
+import tree2Glb from "./models/tree-2.glb";
+import tree3Glb from "./models/tree-3.glb";
+import xmasTreeGlb from "./models/xmastree.glb";
 import {
   applyOpaqueOrangeYellowEmissionMaterial,
   applyOpaqueOrangeYellowStandardMaterial,
@@ -253,7 +261,7 @@ const markInitialTreeSpawnAssetLoaded = () => {
 //import the moon model and star model
 //give the moon the same yellow illumination material as the car body
 //put the main illumination on the moon
-moonLoader.load('/models/moon.glb', (gltf) => {
+moonLoader.load(moonGlb, (gltf) => {
   moonModel = gltf.scene;
   //flip the normal of the moon so it faces the scene correctly
   moonModel.traverse((child) => {
@@ -746,7 +754,7 @@ const handleSceneClick = (event) => {
   applyXmasPlaneMaterialOnClick(event);
 };
 
-globeLoader.load("./models/globe.glb", (gltf) => {
+globeLoader.load(globeGlb, (gltf) => {
   globe = gltf.scene;
   applyStandardMaterialShadows(globe);
   globeGroup.add(globe);
@@ -761,29 +769,29 @@ globeLoader.load("./models/globe.glb", (gltf) => {
 //push globe to the bottom
 
 //same for tree
-treeLoader.load("./models/tree-1.glb", (gltf) => {
+treeLoader.load(tree1Glb, (gltf) => {
   treeTemplate = gltf.scene;
   applyStandardMaterialShadows(treeTemplate);
   markInitialTreeSpawnAssetLoaded();
 });
 
-treeLoader2.load("./models/tree-2.glb", (gltf) => {
+treeLoader2.load(tree2Glb, (gltf) => {
   treeTemplate2 = gltf.scene;
   applyStandardMaterialShadows(treeTemplate2);
   markInitialTreeSpawnAssetLoaded();
 });
 
-treeLoader3.load("./models/tree-3.glb", (gltf) => {
+treeLoader3.load(tree3Glb, (gltf) => {
   treeTemplate3 = gltf.scene;
   applyStandardMaterialShadows(treeTemplate3);
   markInitialTreeSpawnAssetLoaded();
 });
 
-starLoader.load("./models/star.glb", (gltf) => {
+starLoader.load(starGlb, (gltf) => {
   starTemplate = gltf.scene;
 });
 
-xmasTreeLoader.load("./models/xmastree.glb", (gltf) => {
+xmasTreeLoader.load(xmasTreeGlb, (gltf) => {
   xmasTreeTemplate = gltf.scene;
   xmasSphereChildren.length = 0;
 
@@ -800,7 +808,7 @@ xmasTreeLoader.load("./models/xmastree.glb", (gltf) => {
   markInitialTreeSpawnAssetLoaded();
 });
 
-carLoader.load("./models/car.glb", (gltf) => {
+carLoader.load(carGlb, (gltf) => {
   carModel = gltf.scene;
   applyStandardMaterialShadows(carModel);
   carWheelParts.length = 0;
