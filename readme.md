@@ -16,6 +16,7 @@ npm run build
 ```
 
 ## Interaction
+- A loading overlay appears first; once all scene assets finish loading, the **Start** button enables and begins the experience.
 - Scroll with your mouse wheel to spawn three trees.
 - The trees pop onto random globe vertices and align to those vertex normals.
 - Directional lighting now casts and receives shadows on standard-material meshes.

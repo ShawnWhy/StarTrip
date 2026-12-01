@@ -34,3 +34,49 @@ body {
   background: rgba(255, 255, 255, 0.7);
   box-shadow: 0 0 8px rgba(255, 255, 255, 0.3);
 }
+
+.loading-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  background:
+    repeating-linear-gradient(
+      -45deg,
+      rgba(20, 95, 45, 0.92) 0px,
+      rgba(20, 95, 45, 0.92) 18px,
+      rgba(140, 25, 30, 0.92) 18px,
+      rgba(140, 25, 30, 0.92) 36px
+    );
+  color: #ffffff;
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+.loading-overlay.is-hidden {
+  display: none;
+}
+
+.loading-overlay__status {
+  font-size: 1rem;
+  letter-spacing: 0.04em;
+}
+
+.loading-overlay__start-button {
+  border: 0;
+  border-radius: 999px;
+  padding: 0.7rem 1.5rem;
+  font-size: 1rem;
+  font-weight: 700;
+  color: #b3202e;
+  background: #7e9a72;
+  cursor: pointer;
+}
+
+.loading-overlay__start-button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}

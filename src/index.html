@@ -7,6 +7,10 @@
     <link rel="stylesheet" href="./style.css">
 </head>
 <body>
+    <div class="loading-overlay" role="dialog" aria-modal="true" aria-live="polite">
+        <p class="loading-overlay__status">Loading scene...</p>
+        <button class="loading-overlay__start-button" type="button" disabled>Start</button>
+    </div>
     <canvas class="webgl"></canvas>
     <div class="ui-particle-layer" aria-hidden="true"></div>
     <script type="module" src="./script.js"></script>

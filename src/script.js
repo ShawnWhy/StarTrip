@@ -2,6 +2,8 @@ import * as THREE from "three";
 //import the GLTFLoader
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import gsap from "gsap";
+import bellMp3 from "./bell.mp3";
+import songMp3 from "./song.mp3";
 import {
   applyOpaqueOrangeYellowEmissionMaterial,
   applyOpaqueOrangeYellowStandardMaterial,
@@ -17,14 +19,37 @@ import {
   isWorldPointVisibleToCamera,
 } from "./tree-helpers.js";
 
+const playMp3 = (source, volume = 0.65) => {
+  const audio = new Audio(source);
+  audio.volume = volume;
+  void audio.play().catch(() => {});
+};
+
+let backgroundSongAudio;
+
+const startBackgroundSongLoop = () => {
+  if (!backgroundSongAudio) {
+    backgroundSongAudio = new Audio(songMp3);
+    backgroundSongAudio.loop = true;
+    backgroundSongAudio.volume = 0.65;
+  }
+  void backgroundSongAudio.play().catch(() => {});
+};
+
 // Canvas
 const canvas = document.querySelector("canvas.webgl");
 const uiParticleLayer = document.querySelector(".ui-particle-layer");
+const loadingOverlay = document.querySelector(".loading-overlay");
+const loadingStatus = document.querySelector(".loading-overlay__status");
+const startButton = document.querySelector(".loading-overlay__start-button");
 const UI_SQUARE_MIN_SIZE = 10;
 const UI_SQUARE_MAX_SIZE = 15;
 const UI_SQUARE_SPAWN_INTERVAL_MS = 140;
 const UI_SQUARE_REMOVE_DELAY_MS = 500;
 const UI_SQUARE_TRAVEL_DURATION_SECONDS = 4.6;
+const LOADING_OVERLAY_EXIT_DURATION_SECONDS = 0.8;
+const TOUCH_DRAG_MIN_DELTA = 4;
+const isPhoneScreen = window.matchMedia("(max-width: 768px) and (pointer: coarse)").matches;
 
 const spawnFallingUiSquare = () => {
   if (!uiParticleLayer) {
@@ -61,10 +86,6 @@ const spawnFallingUiSquare = () => {
     },
   });
 };
-
-if (uiParticleLayer) {
-  window.setInterval(spawnFallingUiSquare, UI_SQUARE_SPAWN_INTERVAL_MS);
-}
 
 // Scene
 const scene = new THREE.Scene();
@@ -103,14 +124,15 @@ scene.add(starLightTarget);
 // const mesh = new THREE.Mesh(geometry, material);
 // scene.add(mesh);
 
-const globeLoader = new GLTFLoader();
-const treeLoader = new GLTFLoader();
-const treeLoader2 = new GLTFLoader();
-const treeLoader3 = new GLTFLoader();
-const xmasTreeLoader = new GLTFLoader();
-const carLoader = new GLTFLoader();
-const moonLoader = new GLTFLoader();
-const starLoader = new GLTFLoader();
+const loadingManager = new THREE.LoadingManager();
+const globeLoader = new GLTFLoader(loadingManager);
+const treeLoader = new GLTFLoader(loadingManager);
+const treeLoader2 = new GLTFLoader(loadingManager);
+const treeLoader3 = new GLTFLoader(loadingManager);
+const xmasTreeLoader = new GLTFLoader(loadingManager);
+const carLoader = new GLTFLoader(loadingManager);
+const moonLoader = new GLTFLoader(loadingManager);
+const starLoader = new GLTFLoader(loadingManager);
 let carTrunkLid;
 let carTrunkLidOriginalZ = 0;
 let treeTemplate2;
@@ -161,7 +183,11 @@ let hasActiveXmasTree = false;
 let loadedInitialTreeSpawnAssetCount = 0;
 let hasTriggeredInitialTreeSpawns = false;
 let isSceneReadyForInitialTreeSpawns = false;
+let areSceneAssetsLoaded = false;
+let hasExperienceStarted = false;
+let hasTickStarted = false;
 let isSkyStarFallCascadeActive = false;
+let touchDragLastY = null;
 const treeCoordinates = [];
 const skyStars = [];
 const roadVertexXCoordinates = [];
@@ -189,9 +215,25 @@ const setRayFromEvent = (event) => {
   return true;
 };
 
+const updateLoadingUi = () => {
+  if (!loadingStatus || !startButton) {
+    return;
+  }
+
+  if (areSceneAssetsLoaded) {
+    loadingStatus.textContent = "Ready to start";
+    startButton.disabled = false;
+    return;
+  }
+
+  loadingStatus.textContent = "Loading scene...";
+  startButton.disabled = true;
+};
+
 const tryTriggerInitialTreeSpawns = () => {
   if (
     hasTriggeredInitialTreeSpawns ||
+    !hasExperienceStarted ||
     !isSceneReadyForInitialTreeSpawns ||
     loadedInitialTreeSpawnAssetCount < REQUIRED_INITIAL_TREE_SPAWN_ASSET_COUNT
   ) {
@@ -665,6 +707,7 @@ const triggerSkyStarsFallOneByOne = () => {
   removeAllSkyStarLights();
   starsToFall.forEach((skyStarData, index) => {
     gsap.delayedCall(index * STAR_FALL_STAGGER_SECONDS, () => {
+      playMp3(bellMp3);
       moveStarPastGlobe(skyStarData);
     });
   });
@@ -673,28 +716,6 @@ const triggerSkyStarsFallOneByOne = () => {
   });
   return true;
 };
-
-const handleStarClick = (event) => {
-  if (skyStars.length === 0 || !setRayFromEvent(event)) {
-    return false;
-  }
-
-  const starRoots = skyStars.map((skyStarData) => skyStarData.starRoot);
-  const starIntersections = raycaster.intersectObjects(starRoots, true);
-  if (starIntersections.length === 0) {
-    return false;
-  }
-
-  const clickedSkyStarData = starIntersections[0].object.userData.skyStarData;
-  if (!clickedSkyStarData || clickedSkyStarData.isMoving) {
-    return false;
-  }
-
-  moveStarPastGlobe(clickedSkyStarData);
-  return true;
-};
-
-
 
 const applyXmasPlaneMaterialOnClick = (event) => {
   if (!setRayFromEvent(event)) {
@@ -713,6 +734,7 @@ const applyXmasPlaneMaterialOnClick = (event) => {
     return;
   }
 
+  playMp3(bellMp3);
   if (activeXmasTree.planeMesh?.isMesh) {
     applyOpaqueOrangeYellowEmissionMaterial(activeXmasTree.planeMesh);
   }
@@ -721,11 +743,6 @@ const applyXmasPlaneMaterialOnClick = (event) => {
 };
 
 const handleSceneClick = (event) => {
-  const clickedStar = handleStarClick(event);
-  if (clickedStar) {
-    return;
-  }
-
   applyXmasPlaneMaterialOnClick(event);
 };
 
@@ -815,11 +832,11 @@ carLoader.load("./models/car.glb", (gltf) => {
   scene.add(carModel);
 });
 
-window.addEventListener("wheel", (event) => {
+const runScrollInteraction = (deltaY) => {
   triggerSkyStarsFallOneByOne();
 
-  if (event.deltaY !== 0) {
-    scrollRotationDirection = Math.sign(event.deltaY);
+  if (deltaY !== 0) {
+    scrollRotationDirection = Math.sign(deltaY);
   }
 
   isScrollRotating = true;
@@ -876,10 +893,116 @@ window.addEventListener("wheel", (event) => {
         ease: "power2.inOut",
       });
   }
- 
-}, { passive: true });
+};
 
-window.addEventListener("click", handleSceneClick);
+const handleWheel = (event) => {
+  runScrollInteraction(event.deltaY);
+};
+
+const handleTouchStart = (event) => {
+  const firstTouch = event.touches[0];
+  if (!firstTouch) {
+    return;
+  }
+  touchDragLastY = firstTouch.clientY;
+};
+
+const handleTouchMove = (event) => {
+  const firstTouch = event.touches[0];
+  if (!firstTouch || touchDragLastY === null) {
+    return;
+  }
+
+  const deltaY = touchDragLastY - firstTouch.clientY;
+  if (Math.abs(deltaY) < TOUCH_DRAG_MIN_DELTA) {
+    return;
+  }
+
+  touchDragLastY = firstTouch.clientY;
+  runScrollInteraction(deltaY);
+  event.preventDefault();
+};
+
+const handleTouchEnd = () => {
+  touchDragLastY = null;
+};
+
+const beginExperience = () => {
+  isSceneReadyForInitialTreeSpawns = true;
+  tryTriggerInitialTreeSpawns();
+
+  if (uiParticleLayer) {
+    window.setInterval(spawnFallingUiSquare, UI_SQUARE_SPAWN_INTERVAL_MS);
+  }
+
+  if (isPhoneScreen) {
+    window.addEventListener("touchstart", handleTouchStart, { passive: true });
+    window.addEventListener("touchmove", handleTouchMove, { passive: false });
+    window.addEventListener("touchend", handleTouchEnd, { passive: true });
+    window.addEventListener("touchcancel", handleTouchEnd, { passive: true });
+  } else {
+    window.addEventListener("wheel", handleWheel, { passive: true });
+  }
+  window.addEventListener("click", handleSceneClick);
+
+  if (!hasTickStarted) {
+    hasTickStarted = true;
+    tick();
+  }
+};
+
+const startExperience = () => {
+  if (hasExperienceStarted || !areSceneAssetsLoaded) {
+    return;
+  }
+
+  hasExperienceStarted = true;
+  if (startButton) {
+    startButton.disabled = true;
+  }
+  beginExperience();
+
+  if (!loadingOverlay) {
+    startBackgroundSongLoop();
+    return;
+  }
+
+  gsap.to(".loading-overlay__start-button", {
+    duration: 0.2,
+    autoAlpha: 0,
+  });
+  gsap.to(".loading-overlay__status", {
+    duration: 0.2,
+    autoAlpha: 0,
+  });
+  gsap.to(loadingOverlay, {
+    duration: LOADING_OVERLAY_EXIT_DURATION_SECONDS,
+    yPercent: -100,
+    ease: "power2.inOut",
+    onComplete: () => {
+      loadingOverlay.classList.add("is-hidden");
+      startBackgroundSongLoop();
+    },
+  });
+};
+
+loadingManager.onProgress = (_url, loaded, total) => {
+  if (!loadingStatus) {
+    return;
+  }
+  loadingStatus.textContent = `Loading scene... ${loaded}/${total}`;
+};
+
+loadingManager.onLoad = () => {
+  areSceneAssetsLoaded = true;
+  updateLoadingUi();
+  if (!startButton || !loadingOverlay) {
+    startExperience();
+  }
+};
+
+startButton?.addEventListener("click", startExperience);
+updateLoadingUi();
 // Sizes
 const sizes = {
   width: window.innerWidth,
@@ -903,6 +1026,12 @@ const camera = new THREE.PerspectiveCamera(75, sizes.width / sizes.height);
 camera.position.z = 5;
 camera.position.y = .5;
 camera.position.x = 1.5;
+if (isPhoneScreen) {
+  camera.position.z *= 1.05;
+  camera.position.x *= 0.5;
+  const phoneLookAtX = camera.position.x - camera.position.x * 0.375;
+  camera.lookAt(phoneLookAtX, camera.position.y, 0);
+}
 scene.add(camera);
 
 // RendererM
@@ -913,8 +1042,6 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.setSize(sizes.width, sizes.height);
 renderer.setPixelRatio(RENDER_PIXEL_RATIO);
-isSceneReadyForInitialTreeSpawns = true;
-tryTriggerInitialTreeSpawns();
 
 // Clock
 const clock = new THREE.Clock();
@@ -950,5 +1077,3 @@ const tick = () => {
 
   window.requestAnimationFrame(tick);
 };
-
-tick();
