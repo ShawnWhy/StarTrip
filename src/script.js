@@ -196,6 +196,7 @@ let hasExperienceStarted = false;
 let hasTickStarted = false;
 let isSkyStarFallCascadeActive = false;
 let touchDragLastY = null;
+let hasTouchDragged = false;
 const treeCoordinates = [];
 const skyStars = [];
 const roadVertexXCoordinates = [];
@@ -216,9 +217,17 @@ const setRayFromEvent = (event) => {
     return false;
   }
 
+  const pointSource = event.changedTouches?.[0] ?? event.touches?.[0] ?? event;
+  if (
+    typeof pointSource.clientX !== "number" ||
+    typeof pointSource.clientY !== "number"
+  ) {
+    return false;
+  }
+
   const canvasRect = canvas.getBoundingClientRect();
-  pointer.x = ((event.clientX - canvasRect.left) / canvasRect.width) * 2 - 1;
-  pointer.y = -((event.clientY - canvasRect.top) / canvasRect.height) * 2 + 1;
+  pointer.x = ((pointSource.clientX - canvasRect.left) / canvasRect.width) * 2 - 1;
+  pointer.y = -((pointSource.clientY - canvasRect.top) / canvasRect.height) * 2 + 1;
   raycaster.setFromCamera(pointer, camera);
   return true;
 };
@@ -912,6 +921,7 @@ const handleTouchStart = (event) => {
   if (!firstTouch) {
     return;
   }
+  hasTouchDragged = false;
   touchDragLastY = firstTouch.clientY;
 };
 
@@ -926,12 +936,17 @@ const handleTouchMove = (event) => {
     return;
   }
 
+  hasTouchDragged = true;
   touchDragLastY = firstTouch.clientY;
   runScrollInteraction(deltaY);
   event.preventDefault();
 };
 
-const handleTouchEnd = () => {
+const handleTouchEnd = (event) => {
+  if (!hasTouchDragged) {
+    handleSceneClick(event);
+  }
+  hasTouchDragged = false;
   touchDragLastY = null;
 };
 
@@ -950,8 +965,8 @@ const beginExperience = () => {
     window.addEventListener("touchcancel", handleTouchEnd, { passive: true });
   } else {
     window.addEventListener("wheel", handleWheel, { passive: true });
+    window.addEventListener("click", handleSceneClick);
   }
-  window.addEventListener("click", handleSceneClick);
 
   if (!hasTickStarted) {
     hasTickStarted = true;
